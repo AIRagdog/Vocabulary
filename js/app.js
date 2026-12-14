@@ -7,10 +7,10 @@ import {
 import { importPackage } from './importer.js';
 import { renderCard, mount, setZoom } from './render.js';
 import { preview, retrievability, Rating, State, modelVersion } from './scheduler.js';
-import { makeBackup, restoreBackup, exportForAnki, markAnkiExported, saveFile } from './backup.js';
+import { makeBackup, restoreBackup, exportForAnki, pendingForAnki, saveFile } from './backup.js';
 import { fmtInterval, fmtTime, fmtDate, escapeHtml as h, plural, fmtBytes, parseSteps, stepsToText, MIN, DAY } from './util.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view');
@@ -600,15 +600,16 @@ async function showData() {
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const est = await navigator.storage?.estimate?.().catch(() => null);
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
-  const since = (await DB.getMeta('ankiExportedUntil')) || 0;
-  const pending = (await DB.getFrom('revlog', since + 1)).filter((e) => e.src === 'app').length;
+  const pending = (await pendingForAnki()).length;
+  const addonUrl = new URL('anki-addon/karteikasten-import.ankiaddon', location.href).href;
   const lastImport = await DB.getMeta('lastImport');
   view.innerHTML = `
     <section class="data">
       ${isIOS && !standalone ? `<div class="hint">Tipp: In Safari auf <b>Teilen</b> → <b>Zum Home-Bildschirm</b> tippen. Dann startet die App im Vollbild und funktioniert offline.</div>` : ''}
       <div class="group">
         <div class="group-title">Anki-Stapel importieren</div>
-        <p>Wähle eine <b>.apkg</b>- oder <b>.colpkg</b>-Datei aus Anki. Karten, Lernstand, FSRS-Parameter und Medien werden übernommen. Karten, die schon da sind, bekommen den Stand aus der Datei.</p>
+        <p>Wähle eine <b>.apkg</b>- oder <b>.colpkg</b>-Datei aus Anki. Karten, Lernstand, FSRS-Parameter und Medien werden übernommen.</p>
+        <p class="muted">Pro Karte gilt der neuere Lernstand: Was du zuletzt auf dem Handy gelernt hast, bleibt erhalten, was in Anki neuer ist, wird übernommen.</p>
         <input type="file" id="importFile" hidden>
         <button class="primary" id="importBtn">Datei auswählen …</button>
         <div class="progress" id="importProgress" hidden><div class="bar"></div><div class="txt"></div></div>
@@ -616,8 +617,17 @@ async function showData() {
       </div>
       <div class="group">
         <div class="group-title">Zurück zu Anki</div>
-        <p>${pending ? `<b>${pending}</b> Wiederholungen` : 'Keine Wiederholungen'} seit dem letzten Export. Die Datei enthält deine Bewertungen im Anki-Format und den neuen Stand jeder Karte.</p>
-        <button id="ankiExport" ${pending ? '' : 'disabled'}>Wiederholungen exportieren</button>
+        <p>${pending ? `<b>${plural(pending, 'Wiederholung', 'Wiederholungen')}</b> vom Handy ${pending === 1 ? 'ist' : 'sind'} noch nicht aus Anki zurückgekommen.` : 'Alle Wiederholungen vom Handy sind in Anki angekommen.'}</p>
+        <button id="ankiExport" ${col.cards.size ? '' : 'disabled'}>Für Anki exportieren</button>
+        <details class="howto">
+          <summary>So kommen die Wiederholungen in Anki</summary>
+          <ol>
+            <li><b>Einmalig</b> auf dem Laptop das Add-on laden:<br><a href="${h(addonUrl)}" download>karteikasten-import.ankiaddon</a><br>und doppelt anklicken (oder in Anki <b>Extras → Add-ons/Erweiterungen → Aus Datei installieren …</b>), dann Anki neu starten.</li>
+            <li>Hier <b>Für Anki exportieren</b> tippen und die Datei z. B. in iCloud Drive sichern.</li>
+            <li>In Anki <b>Extras → Karteikasten: Wiederholungen vom Handy einspielen …</b> und die Datei wählen.</li>
+          </ol>
+          <p class="muted">Pro Karte gilt der neuere Lernstand. Doppelt einspielen schadet nicht. Nach dem nächsten Import aus Anki zählt die App die Wiederholungen hier als angekommen.</p>
+        </details>
       </div>
       <div class="group">
         <div class="group-title">Sicherung</div>
@@ -670,7 +680,7 @@ async function showData() {
       const r = await importPackage(file, p);
       await navigator.storage?.persist?.().catch(() => {});
       await loadCollection();
-      p(`Importiert: ${plural(r.cards, 'Karte', 'Karten')}, ${plural(r.notes, 'Notiz', 'Notizen')}, ${r.media} Medien (${fmtBytes(r.mediaBytes)}), ${r.revlog} Verlaufseinträge${r.replayed ? `, ${r.replayed} Karten aus Verlauf berechnet` : ''}.`, 1);
+      p(`Importiert: ${plural(r.cards, 'Karte', 'Karten')} (${r.added} neu, ${r.fromAnki} mit Stand aus Anki${r.keptLocal ? `, ${r.keptLocal} mit neuerem Handy-Stand behalten` : ''}), ${r.media} Medien (${fmtBytes(r.mediaBytes)}), ${r.revlog} Verlaufseinträge${r.replayed ? `, ${r.replayed} Karten aus Verlauf berechnet` : ''}.`, 1);
       toast('Import abgeschlossen');
     } catch (err) {
       console.error(err);
@@ -683,12 +693,10 @@ async function showData() {
 
   $('#ankiExport').onclick = async () => {
     const r = await exportForAnki();
-    const name = `karteikasten-wiederholungen-${new Date().toISOString().slice(0, 10)}.json`;
-    const ok = await saveFile(r.blob, name);
-    if (ok && confirm(`${r.count} Wiederholungen exportiert. Als „exportiert“ markieren? (Dann enthält der nächste Export nur neuere.)`)) {
-      await markAnkiExported(r.until);
-      showData();
-    }
+    const d = new Date();
+    const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+    const ok = await saveFile(r.blob, `karteikasten-fuer-anki-${stamp}.json`);
+    if (ok) toast(`${plural(r.count, 'Wiederholung', 'Wiederholungen')} und ${plural(r.cards, 'Karte', 'Karten')} exportiert – jetzt in Anki einspielen`, 4500);
   };
 
   $('#backupBtn').onclick = async () => {

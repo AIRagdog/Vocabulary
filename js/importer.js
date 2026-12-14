@@ -207,15 +207,15 @@ async function readCollection(db, zip, progress) {
   progress('Karten werden umgerechnet …', 0.3);
   const cards = [];
   const needReplay = [];
-  each(db, 'select id, nid, did, ord, type, queue, due, ivl, reps, lapses, left, odue, odid, flags, data from cards', (r) => {
-    const [id, nid, did0, ord, type, queue, due0, ivl, reps, lapses, left, odue, odid, flags, dataRaw] = r;
+  each(db, 'select id, nid, did, ord, type, queue, due, ivl, reps, lapses, left, odue, odid, flags, data, mod from cards', (r) => {
+    const [id, nid, did0, ord, type, queue, due0, ivl, reps, lapses, left, odue, odid, flags, dataRaw, ankiMod] = r;
     let data = {};
     try { data = JSON.parse(text(dataRaw) || '{}'); } catch { data = {}; }
     const did = odid ? odid : did0;
     const due = odid ? odue : due0;
     if (!deckMap.has(did)) deckMap.set(did, { id: did, name: `Stapel ${did}`, presetId: 1, desiredRetention: 0, filtered: false });
     const preset = presetForDeck(did);
-    const card = { id, nid, did, ord, flags: flags & 7, suspended: queue === -1, newPos: 0, fsrs: newFsrs() };
+    const card = { id, nid, did, ord, flags: flags & 7, suspended: queue === -1, newPos: 0, fsrs: newFsrs(), ankiMod };
     if (type === 0) {
       card.newPos = due;
       cards.push(card);
@@ -261,6 +261,34 @@ async function readCollection(db, zip, progress) {
     } else {
       card.fsrs.stability = Math.max(0.5, card.fsrs.scheduledDays || 1);
       card.fsrs.difficulty = 5;
+    }
+  }
+
+  // ---------- Abgleich mit dem Lernstand auf diesem Gerät ----------
+  // Pro Karte gewinnt die neuere letzte Wiederholung. So gehen Fortschritte vom Handy bei einem
+  // erneuten Import aus Anki nicht verloren, und was in Anki neuer ist, kommt aufs Handy.
+  progress('Abgleich mit dem Lernstand auf diesem Gerät …', 0.5);
+  const local = new Map((await DB.getAll('cards')).map((c) => [c.id, c]));
+  let keptLocal = 0, fromAnki = 0, added = 0;
+  for (let i = 0; i < cards.length; i++) {
+    const card = cards[i];
+    const loc = local.get(card.id);
+    if (!loc) { added++; continue; }
+    const fileLast = card.fsrs.lastReviewAt || 0;
+    const locLast = loc.fsrs.lastReviewAt || 0;
+    if (locLast > fileLast + 2000) {
+      // auf dem Handy zuletzt gelernt -> Handy-Stand behalten (Notiz, Stapel usw. kommen trotzdem aus Anki)
+      cards[i] = { ...card, fsrs: loc.fsrs, suspended: loc.suspended, buriedUntil: loc.buriedUntil, mod: loc.mod };
+      keptLocal++;
+    } else {
+      // in Anki neuer oder gleich -> Anki-Stand. Sperren/Zurückstellen auf dem Handy, das jünger ist
+      // als Ankis letzte Änderung an der Karte, bleibt erhalten.
+      if (loc.mod && loc.mod > (card.ankiMod || 0) * 1000) {
+        card.suspended = loc.suspended;
+        card.buriedUntil = loc.buriedUntil;
+        card.mod = loc.mod;
+      }
+      fromAnki++;
     }
   }
 
@@ -318,6 +346,9 @@ async function readCollection(db, zip, progress) {
     mediaBytes,
     revlog: revlog.length,
     replayed: needReplay.length,
+    keptLocal,
+    fromAnki,
+    added,
     presets: presets.length,
   };
 }

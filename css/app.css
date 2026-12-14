@@ -177,3 +177,8 @@ body.studying #view { padding: 0; overflow: hidden; }
 .edit-bar button:disabled { color: var(--muted); }
 .field input[type=range] { width: 100%; max-width: none; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .zoom-preview { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 6px 0; text-align: center; font: 20px/1.5 arial, sans-serif; background: #fff; color: #000; overflow: hidden; }
+details.howto { margin-top: 12px; font-size: 15px; }
+details.howto summary { color: var(--accent); cursor: pointer; font-weight: 600; }
+details.howto ol { padding-left: 20px; margin: 8px 0; }
+details.howto li { margin: 6px 0; }
+details.howto a { color: var(--accent); word-break: break-all; }

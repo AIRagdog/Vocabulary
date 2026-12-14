@@ -1,6 +1,6 @@
 // Service Worker: hält die App-Dateien offline bereit.
 // Strategie: aus dem Cache antworten, im Hintergrund aktualisieren -> Updates greifen beim nächsten Start.
-const VERSION = 'karteikasten-v1.1.0';
+const VERSION = 'karteikasten-v1.2.0';
 const FILES = [
   './',
   'index.html',

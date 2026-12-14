@@ -1,8 +1,8 @@
 // Sicherung, Wiederherstellung und Export der Wiederholungen für Anki.
 import * as DB from './db.js';
-import { msToAnkiDay } from './util.js';
 import { State } from './scheduler.js';
 import { mimeFor } from './importer.js';
+import { col, presetFor } from './collection.js';
 
 const DATA_STORES = ['meta', 'decks', 'presets', 'notetypes', 'notes', 'cards', 'revlog'];
 
@@ -54,51 +54,55 @@ export async function restoreBackup(file, progress = () => {}) {
   }
 }
 
+/** Wiederholungen vom Handy, die (soweit die App weiß) noch nicht in Anki angekommen sind. */
+export async function pendingForAnki() {
+  return DB.getByIndex('revlog', 'src', 'app');
+}
+
 /**
- * Wiederholungen seit dem letzten Export als JSON – im Format von Ankis revlog,
- * plus aktueller Kartenzustand (für ein späteres Zurückspielen in Anki).
+ * Export für das Anki-Add-on „Karteikasten-Import“ (Format v2):
+ * - revlog: alle Wiederholungen vom Handy im Format von Ankis revlog-Tabelle.
+ *   Kommt ein Eintrag später mit einem Anki-Import zurück, ersetzt ihn die App durch Ankis Version
+ *   (gleiche ID) – damit fällt er aus künftigen Exporten heraus. Doppelte Einträge erkennt das Add-on.
+ * - cards: aktueller Stand jeder betroffenen Karte; das Add-on übernimmt ihn nur, wenn die letzte
+ *   Wiederholung auf dem Handy neuer ist als die letzte in Anki.
  */
 export async function exportForAnki() {
-  const since = (await DB.getMeta('ankiExportedUntil')) || 0;
-  const entries = (await DB.getFrom('revlog', since + 1)).filter((e) => e.src === 'app');
-  const crt = (await DB.getMeta('crt')) || 0;
-  const settings = (await DB.getMeta('settings')) || {};
-  const rollover = settings.rollover ?? 4;
-  const cardIds = [...new Set(entries.map((e) => e.cid))];
+  const entries = (await pendingForAnki()).sort((a, b) => a.id - b.id);
+  const lastImport = (await DB.getMeta('lastImport'))?.at || 0;
+  const ids = new Set(entries.map((e) => e.cid));
+  for (const c of await DB.getAll('cards')) if (c.mod && c.mod > lastImport) ids.add(c.id);
   const cards = [];
-  for (const id of cardIds) {
-    const c = await DB.get('cards', id);
+  for (const id of ids) {
+    const c = col.cards.get(id) || (await DB.get('cards', id));
     if (!c) continue;
     const f = c.fsrs;
-    const type = f.state === State.New ? 0 : f.state === State.Learning ? 1 : f.state === State.Review ? 2 : 3;
+    const p = presetFor(c.did);
+    const steps = ((f.state === State.Relearning ? p.relearnSteps : p.learnSteps) || []).filter((m) => m > 0);
     cards.push({
       id: c.id,
-      type,
+      state: f.state, // 0 neu, 1 lernend, 2 Wiederholung, 3 wiederlernend
       dueAt: f.dueAt,
-      ankiDue: type === 2 && crt ? msToAnkiDay(crt, f.dueAt, rollover) : type === 1 || type === 3 ? Math.floor(f.dueAt / 1000) : null,
-      ivl: type === 2 ? Math.round(f.scheduledDays) : 0,
+      scheduledDays: f.scheduledDays,
+      learningStep: f.learningStep,
+      remainingSteps: f.state === State.Learning || f.state === State.Relearning ? Math.max(1, steps.length - f.learningStep) : 0,
       reps: f.reps,
       lapses: f.lapses,
-      learningStep: f.learningStep,
+      stability: +f.stability.toFixed(4),
+      difficulty: +f.difficulty.toFixed(4),
+      lastReviewAt: f.lastReviewAt,
       suspended: !!c.suspended,
-      data: { s: +f.stability.toFixed(4), d: +f.difficulty.toFixed(3), lrt: f.lastReviewAt ? Math.floor(f.lastReviewAt / 1000) : undefined },
+      mod: c.mod || 0,
     });
   }
   const out = {
     format: 'karteikasten-anki-reviews',
-    version: 1,
+    version: 2,
     exportedAt: Date.now(),
-    collectionCrt: crt,
-    rollover,
     revlog: entries.map(({ id, cid, ease, ivl, lastIvl, factor, time, type }) => ({ id, cid, ease, ivl, lastIvl, factor, time, type })),
     cards,
   };
-  const until = entries.length ? entries.at(-1).id : since;
-  return { blob: new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), count: entries.length, cards: cards.length, until };
-}
-
-export async function markAnkiExported(until) {
-  await DB.setMeta('ankiExportedUntil', until);
+  return { blob: new Blob([JSON.stringify(out)], { type: 'application/json' }), count: entries.length, cards: cards.length };
 }
 
 /** Datei speichern: auf dem iPhone über das Teilen-Menü („In Dateien sichern“), sonst als Download. */

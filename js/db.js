@@ -1,6 +1,6 @@
 // Kleine IndexedDB-Hülle. Alle Daten bleiben lokal auf dem Gerät.
 const DB_NAME = 'karteikasten';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: Index „src“ im Verlauf (Wiederholungen vom Handy schnell finden)
 export const STORES = ['meta', 'decks', 'presets', 'notetypes', 'notes', 'cards', 'revlog', 'media'];
 
 let dbPromise = null;
@@ -22,8 +22,11 @@ export function openDB() {
       mk('notetypes', 'id');
       mk('notes', 'id');
       mk('cards', 'id', [['nid', 'nid']]);
-      mk('revlog', 'id', [['cid', 'cid']]);
+      mk('revlog', 'id', [['cid', 'cid'], ['src', 'src']]);
       mk('media', 'name');
+      // bestehende Datenbank aus Version 1 nachrüsten
+      const rev = req.transaction.objectStore('revlog');
+      if (!rev.indexNames.contains('src')) rev.createIndex('src', 'src');
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

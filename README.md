@@ -49,10 +49,30 @@ Die Bedienung ist wie in Anki: **Antwort zeigen**, dann **Nochmal / Schwer / Gut
 - **Kartengröße:** unter **Einstellungen → Darstellung** per Regler (60–300 %). Beim Lernen geht es auch schnell über **⋯ → Karte größer/kleiner**.
 - **Stapel gruppieren:** **Stapel → Bearbeiten**, die gewünschten Stapel antippen, dann **In Gruppe** und einen Namen eingeben, z. B. „Englisch“. Gruppen klappst du mit dem Pfeil oder mit **Alle zu / Alle auf** ein und aus. Eine Gruppe lässt sich als Ganzes lernen. Die Gruppierung bleibt auch bei einem erneuten Import erhalten.
 
-## 5. Sichern und zurück zu Anki
+## 5. Abgleich mit Anki am Laptop
 
-- **Daten → Sicherung erstellen:** speichert alles in eine `.zip`-Datei, die du z. B. in iCloud Drive ablegst. Mit **Wiederherstellen** holst du alles zurück.
-- **Daten → Wiederholungen exportieren:** speichert eine JSON-Datei mit deinen Bewertungen im Anki-Revlog-Format und dem neuen Stand jeder Karte. Ein Werkzeug, das diese Datei in Anki einspielt, gibt es noch nicht.
+Es gibt keinen automatischen Sync, aber einen Abgleich per Datei, bei dem nichts verloren geht. **Pro Karte gilt immer der neuere Lernstand.**
+
+**Einmalig: Add-on in Anki installieren**
+1. Auf dem Laptop [karteikasten-import.ankiaddon](anki-addon/karteikasten-import.ankiaddon) herunterladen.
+2. Die Datei doppelt anklicken, oder in Anki **Extras → Add-ons (Erweiterungen) → Aus Datei installieren …** wählen. Danach Anki neu starten.
+
+**Handy → Laptop**
+1. In der App: **Daten → Für Anki exportieren**, die Datei z. B. in iCloud Drive speichern.
+2. In Anki: **Extras → Karteikasten: Wiederholungen vom Handy einspielen …** und die Datei wählen.
+   - Anki legt vorher automatisch eine Sicherung an.
+   - Die Wiederholungen erscheinen in Ankis Verlauf und Statistik.
+   - Karten, die du in Anki später gelernt hast, behalten ihren Anki-Stand.
+
+**Laptop → Handy**
+1. In Anki: als `.apkg` exportieren, mit Lernfortschritt.
+2. In der App: **Daten → Datei auswählen …**
+   - Karten, die du auf dem Handy zuletzt gelernt hast, behalten ihren Handy-Stand.
+   - Neue und in Anki bearbeitete Karten kommen dazu.
+
+Die Reihenfolge ist egal, und doppeltes Einspielen schadet nicht. Wurde eine Karte zwischendurch auf beiden Geräten gelernt, bestimmt die spätere Wiederholung den Stand. Anki berechnet Stabilität und Schwierigkeit dann aus allen Wiederholungen beider Geräte.
+
+**Sicherung:** **Daten → Sicherung erstellen** speichert alles in eine `.zip`-Datei. Mit **Wiederherstellen** holst du alles zurück.
 
 > **Wichtig:** Die Daten hängen an der installierten App. Wenn du das Home-Bildschirm-Symbol löschst, ist alles weg. Erstelle deshalb regelmäßig eine Sicherung.
 

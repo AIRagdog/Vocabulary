@@ -236,6 +236,7 @@ export class Session {
     const { fsrs, rev } = await fsrsAnswer(card, grade, presetFor(card.did), drFor(card.did), Date.now(), takenMs, previewList);
     rev.id = nextRevId();
     card.fsrs = fsrs;
+    card.mod = Date.now(); // Zeitpunkt der letzten Änderung auf dem Handy (für den Abgleich mit Anki)
     const inRev = this.rev.indexOf(card), inNew = this.new.indexOf(card);
     if (inRev >= 0) this.rev.splice(inRev, 1);
     if (inNew >= 0) this.new.splice(inNew, 1);
@@ -259,6 +260,7 @@ export class Session {
     if (!u) return null;
     const card = col.cards.get(u.before.id);
     Object.assign(card, u.before);
+    if (!('mod' in u.before)) delete card.mod;
     if (u.inRev >= 0) this.rev.splice(u.inRev, 0, card);
     if (u.inNew >= 0) this.new.splice(u.inNew, 0, card);
     if (u.kind) bump(card.did, u.kind, -1);
@@ -273,12 +275,14 @@ export class Session {
 
   async suspend(card) {
     card.suspended = true;
+    card.mod = Date.now();
     this.drop(card);
     await DB.put('cards', card);
   }
 
   async bury(card) {
     card.buriedUntil = col.today.next;
+    card.mod = Date.now();
     this.drop(card);
     await DB.put('cards', card);
   }
