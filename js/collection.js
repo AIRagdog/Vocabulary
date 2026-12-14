@@ -3,7 +3,7 @@ import * as DB from './db.js';
 import { dayStart, nextDayStart, DAY, MIN } from './util.js';
 import { State, DEFAULT_PRESET, answer as fsrsAnswer } from './scheduler.js';
 
-export const DEFAULT_SETTINGS = { rollover: 4, learnAheadMin: 20, autoplay: true, showIntervals: true };
+export const DEFAULT_SETTINGS = { rollover: 4, learnAheadMin: 20, autoplay: true, showIntervals: true, cardZoom: 100 };
 
 export const col = {
   decks: new Map(),
@@ -51,10 +51,29 @@ export async function refreshToday(force = false) {
 }
 
 // ---------------------------------------------------------------- Stapelbaum
+// stabile negative ID für Gruppen, die nur als Pfad existieren (z. B. „Englisch“ bei „Englisch::Kapitel 1“)
+const virtualId = (name) => {
+  let x = 0;
+  for (const ch of name.toLowerCase()) x = (Math.imul(x, 31) + ch.codePointAt(0)) | 0;
+  return -(Math.abs(x) + 2);
+};
+
 export function deckTree() {
   if (col.tree) return col.tree;
+  for (const [id, d] of col.decks) if (d.virtual) col.decks.delete(id);
   const byName = new Map();
   for (const d of col.decks.values()) byName.set(d.name, d);
+  // fehlende Elternstapel als reine Gruppe ergänzen (nur im Speicher, nicht in der Datenbank)
+  for (const d of [...col.decks.values()]) {
+    const parts = d.name.split('::');
+    for (let i = 1; i < parts.length; i++) {
+      const name = parts.slice(0, i).join('::');
+      if (byName.has(name)) continue;
+      const v = { id: virtualId(name), name, presetId: d.presetId, desiredRetention: 0, filtered: false, virtual: true };
+      byName.set(name, v);
+      col.decks.set(v.id, v);
+    }
+  }
   const children = new Map();
   const roots = [];
   const sorted = [...col.decks.values()].sort((a, b) => a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }));
@@ -311,5 +330,56 @@ export async function savePreset(preset) {
 export async function saveDeck(deck) {
   col.decks.set(deck.id, deck);
   col.tree = null;
-  await DB.put('decks', deck);
+  if (!deck.virtual) await DB.put('decks', deck);
+}
+
+// ---------------------------------------------------------------- Stapel umbenennen / gruppieren
+const leaf = (name) => name.split('::').pop();
+
+export function normalizeDeckName(name) {
+  const parts = String(name).replace(/\s*›\s*/g, '::').split('::').map((p) => p.trim());
+  if (!parts.length || parts.some((p) => !p)) throw new Error('Ungültiger Name. Ebenen mit „::“ trennen, z. B. „Englisch::Kapitel 1“.');
+  return parts.join('::');
+}
+
+/** Benennt einen Stapel samt Unterstapeln um (wie in Anki). Mit „::“ wird er in eine Gruppe verschoben. */
+export async function renameDeck(deckId, newName) {
+  const deck = col.decks.get(deckId);
+  if (!deck) throw new Error('Stapel nicht gefunden.');
+  const old = deck.name;
+  newName = normalizeDeckName(newName);
+  if (newName === old) return;
+  if (newName.toLowerCase().startsWith(old.toLowerCase() + '::')) throw new Error('Ein Stapel kann nicht in sich selbst verschoben werden.');
+  const affected = [...col.decks.values()].filter((d) => !d.virtual && (d.name === old || d.name.startsWith(old + '::')));
+  const ids = new Set(affected.map((d) => d.id));
+  const renamed = affected.map((d) => ({ ...d, name: newName + d.name.slice(old.length), renamed: true }));
+  for (const r of renamed) {
+    const clash = [...col.decks.values()].find((d) => !d.virtual && !ids.has(d.id) && d.name.toLowerCase() === r.name.toLowerCase());
+    if (clash) throw new Error(`Es gibt schon einen Stapel „${r.name.replaceAll('::', ' › ')}“.`);
+  }
+  // eingeklappte Gruppen (virtuelle IDs hängen am Namen) bleiben über die Umbenennung hinweg eingeklappt
+  for (const r of renamed) col.decks.set(r.id, r);
+  col.tree = null;
+  await DB.putMany('decks', renamed);
+}
+
+/**
+ * Verschiebt mehrere Stapel in eine Gruppe (group = Name, z. B. „Englisch“) oder mit group = '' auf die oberste Ebene.
+ * Ausgewählte Unterstapel eines ebenfalls ausgewählten Stapels wandern mit ihm mit.
+ */
+export async function moveDecks(ids, group) {
+  const target = group ? normalizeDeckName(group) : '';
+  const chosen = ids.map((id) => col.decks.get(id)).filter(Boolean);
+  const top = chosen.filter((d) => !chosen.some((o) => o !== d && d.name.startsWith(o.name + '::')));
+  let moved = 0;
+  for (const d of top) {
+    if (target && (target === d.name || target.toLowerCase().startsWith(d.name.toLowerCase() + '::'))) {
+      throw new Error(`„${leaf(d.name)}“ kann nicht in sich selbst verschoben werden.`);
+    }
+    const name = target ? `${target}::${leaf(d.name)}` : leaf(d.name);
+    if (name === d.name) continue;
+    await renameDeck(d.id, name);
+    moved++;
+  }
+  return moved;
 }

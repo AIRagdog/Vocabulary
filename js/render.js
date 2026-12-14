@@ -293,10 +293,19 @@ async function resolveCssUrls(css, mediaUrl) {
 }
 
 /**
+ * Kartengröße: skaliert den gesamten Karteninhalt (auch Vorlagen mit festen px-Schriftgrößen und Bilder).
+ * „zoom“ verteilt den Inhalt neu auf die verfügbare Breite, es entsteht kein seitliches Scrollen.
+ */
+export function setZoom(wrap, percent) {
+  if (!wrap) return;
+  wrap.style.zoom = percent && percent !== 100 ? String(percent / 100) : '';
+}
+
+/**
  * Zeigt HTML im Schatten-DOM des Hosts an (Karten-CSS bleibt von der App getrennt).
  * mediaUrl(name) -> Promise<blobUrl|null>. Liefert {root, sounds}.
  */
-export async function mount(host, html, { css = '', ord = 0, dark = false, mediaUrl, isAnswer = false }) {
+export async function mount(host, html, { css = '', ord = 0, dark = false, mediaUrl, isAnswer = false, zoom = 100 }) {
   const root = host.shadowRoot || host.attachShadow({ mode: 'open' });
   const body = sanitize(soundTags(html, false));
   // Audio der Vorderseite (über {{FrontSide}}) wird beim Aufdecken nicht automatisch erneut abgespielt
@@ -318,6 +327,7 @@ export async function mount(host, html, { css = '', ord = 0, dark = false, media
   const wrap = document.createElement('div');
   wrap.id = 'qa';
   wrap.className = `card card${ord + 1}${dark ? ' nightMode night_mode' : ''}`;
+  setZoom(wrap, zoom);
   wrap.append(...body.childNodes);
   root.replaceChildren(style, wrap);
 

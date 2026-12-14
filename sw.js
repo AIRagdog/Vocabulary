@@ -1,6 +1,6 @@
 // Service Worker: hält die App-Dateien offline bereit.
 // Strategie: aus dem Cache antworten, im Hintergrund aktualisieren -> Updates greifen beim nächsten Start.
-const VERSION = 'karteikasten-v1.0.0';
+const VERSION = 'karteikasten-v1.1.0';
 const FILES = [
   './',
   'index.html',
@@ -26,7 +26,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' umgeht den HTTP-Cache, damit wirklich die neue Version gespeichert wird
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

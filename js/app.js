@@ -2,20 +2,31 @@
 import * as DB from './db.js';
 import {
   col, loadCollection, hasCards, deckTree, childrenOf, buckets, deckCounts, Session, deckStats,
-  presetFor, drFor, saveSettings, savePreset, saveDeck, refreshToday, subtreeIds,
+  presetFor, drFor, saveSettings, savePreset, saveDeck, refreshToday, subtreeIds, renameDeck, moveDecks,
 } from './collection.js';
 import { importPackage } from './importer.js';
-import { renderCard, mount } from './render.js';
+import { renderCard, mount, setZoom } from './render.js';
 import { preview, retrievability, Rating, State, modelVersion } from './scheduler.js';
 import { makeBackup, restoreBackup, exportForAnki, markAnkiExported, saveFile } from './backup.js';
 import { fmtInterval, fmtTime, fmtDate, escapeHtml as h, plural, fmtBytes, parseSteps, stepsToText, MIN, DAY } from './util.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view');
-const ui = { tab: 'decks', collapsed: new Set(), session: null, study: null, timer: null };
+const ui = { tab: 'decks', collapsed: new Set(), session: null, study: null, timer: null, editDecks: false, selected: new Set(), pendingReload: false };
 const dark = () => matchMedia('(prefers-color-scheme: dark)').matches;
+const ZOOM_MIN = 60, ZOOM_MAX = 300;
+
+/** Gemeinsame Optionen fürs Anzeigen einer Kartenseite. */
+const cardOpts = (nt, card, extra = {}) => ({ css: nt.css, ord: card.ord, dark: dark(), mediaUrl, zoom: col.settings.cardZoom, ...extra });
+
+async function changeZoom(delta) {
+  const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, (col.settings.cardZoom || 100) + delta));
+  await saveSettings({ cardZoom: z });
+  setZoom($('#cardhost')?.shadowRoot?.querySelector('#qa'), z);
+  toast(`Kartengröße ${z} %`, 1500);
+}
 
 const ICONS = {
   undo: '<svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
@@ -53,6 +64,11 @@ function stopTimer() {
 }
 
 function leaveStudy() {
+  if (ui.pendingReload) {
+    // Ein Update wurde während des Lernens installiert – jetzt, außerhalb der Sitzung, neu laden
+    ui.pendingReload = false;
+    location.reload();
+  }
   stopAudio();
   stopTimer();
   ui.session = null;
@@ -135,8 +151,8 @@ async function showDecks() {
   setTab('decks');
   await refreshToday();
   const minutes = Math.round(col.today.timeMs / MIN);
-  setHeader('Stapel');
   if (!hasCards()) {
+    setHeader('Stapel');
     view.innerHTML = `
       <div class="empty">
         <div class="empty-icon">🗂️</div>
@@ -149,17 +165,26 @@ async function showDecks() {
   }
   const b = buckets();
   const { roots } = deckTree();
+  const editing = ui.editDecks;
+  const visible = (d) => !(d.id === 1 && !subtreeIds(1).some((id) => b.has(id)) && !childrenOf(1).length);
+  const groups = [...col.decks.values()].filter((d) => visible(d) && childrenOf(d.id).length);
+  const allClosed = groups.length > 0 && groups.every((d) => ui.collapsed.has(d.id));
+  setHeader('Stapel', {
+    actions: `${groups.length && !editing ? `<button class="text-btn" id="toggleAll">${allClosed ? 'Alle auf' : 'Alle zu'}</button>` : ''}
+      <button class="text-btn" id="editDecks">${editing ? 'Fertig' : 'Bearbeiten'}</button>`,
+  });
   const rows = [];
-  const visible = (d) => !(d.id === 1 && !subtreeIds(1).some((id) => [...b.keys()].includes(id)) && !childrenOf(1).length);
   const walk = (d, depth) => {
     if (!visible(d)) return;
     const kids = childrenOf(d.id);
     const c = deckCounts(d.id, b);
     const open = !ui.collapsed.has(d.id);
+    const sel = ui.selected.has(d.id);
     rows.push(`
-      <div class="deck-row" data-deck="${d.id}" style="--depth:${depth}">
+      <div class="deck-row ${sel ? 'selected' : ''}" data-deck="${d.id}" style="--depth:${depth}">
+        ${editing ? '<span class="sel" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg></span>' : ''}
         ${kids.length ? `<button class="twisty ${open ? 'open' : ''}" data-toggle="${d.id}" aria-label="Unterstapel ein-/ausklappen">${ICONS.chevron}</button>` : '<span class="twisty-space"></span>'}
-        <span class="deck-name">${h(d.name.split('::').pop())}</span>
+        <span class="deck-name">${h(d.name.split('::').pop())}${kids.length && !open ? ` <small class="muted">(${kids.length})</small>` : ''}</span>
         <span class="cnt new ${c.new ? '' : 'zero'}">${c.new}</span>
         <span class="cnt lrn ${c.lrn ? '' : 'zero'}">${c.lrn}</span>
         <span class="cnt rev ${c.rev ? '' : 'zero'}">${c.rev}</span>
@@ -167,12 +192,34 @@ async function showDecks() {
     if (open) kids.forEach((k) => walk(k, depth + 1));
   };
   roots.forEach((d) => walk(d, 0));
+  const nSel = ui.selected.size;
+  const anyNested = [...ui.selected].some((id) => col.decks.get(id)?.name.includes('::'));
   view.innerHTML = `
-    <div class="today">Heute gelernt: <b>${plural(col.today.count, 'Karte', 'Karten')}</b> in ${minutes} Min</div>
-    <div class="deck-list">
+    ${editing
+      ? '<div class="today">Stapel antippen, um sie auszuwählen. Dann unten <b>In Gruppe</b> tippen, um sie unter einem gemeinsamen Namen zusammenzufassen.</div>'
+      : `<div class="today">Heute gelernt: <b>${plural(col.today.count, 'Karte', 'Karten')}</b> in ${minutes} Min</div>`}
+    <div class="deck-list ${editing ? 'editing' : ''}">
       <div class="deck-head"><span></span><span>Neu</span><span>Lernen</span><span>Fällig</span></div>
       ${rows.join('')}
-    </div>`;
+    </div>
+    ${editing ? `
+    <div class="edit-bar">
+      <button data-edit="group" ${nSel ? '' : 'disabled'}>In Gruppe</button>
+      <button data-edit="rename" ${nSel === 1 ? '' : 'disabled'}>Umbenennen</button>
+      <button data-edit="ungroup" ${anyNested ? '' : 'disabled'}>Herauslösen</button>
+    </div>` : ''}`;
+
+  $('#editDecks').onclick = () => {
+    ui.editDecks = !ui.editDecks;
+    ui.selected.clear();
+    showDecks();
+  };
+  $('#toggleAll')?.addEventListener('click', async () => {
+    if (allClosed) ui.collapsed.clear();
+    else groups.forEach((d) => ui.collapsed.add(d.id));
+    await DB.setMeta('collapsed', [...ui.collapsed]);
+    showDecks();
+  });
   view.querySelector('.deck-list').onclick = async (e) => {
     const tg = e.target.closest('[data-toggle]');
     if (tg) {
@@ -182,8 +229,42 @@ async function showDecks() {
       return showDecks();
     }
     const row = e.target.closest('[data-deck]');
-    if (row) showOverview(+row.dataset.deck);
+    if (!row) return;
+    const id = +row.dataset.deck;
+    if (!editing) return showOverview(id);
+    ui.selected.has(id) ? ui.selected.delete(id) : ui.selected.add(id);
+    showDecks();
   };
+  view.querySelector('.edit-bar')?.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-edit]')?.dataset.edit;
+    if (!act) return;
+    const ids = [...ui.selected];
+    try {
+      if (act === 'group') {
+        const existing = [...new Set([...col.decks.values()].filter((d) => childrenOf(d.id).length).map((d) => d.name))];
+        const name = prompt(
+          `Name der Gruppe für ${plural(ids.length, 'Stapel', 'Stapel')}:` +
+          (existing.length ? `\n(vorhanden: ${existing.slice(0, 6).map((n) => n.replaceAll('::', ' › ')).join(', ')})` : ''),
+          existing.length === 1 ? existing[0].replaceAll('::', ' › ') : '');
+        if (name == null || !name.trim()) return;
+        const n = await moveDecks(ids, name);
+        toast(`${plural(n, 'Stapel', 'Stapel')} in „${name.trim()}“ verschoben`);
+      } else if (act === 'rename') {
+        const d = col.decks.get(ids[0]);
+        const name = prompt('Neuer Name (Ebenen mit › oder :: trennen):', d.name.replaceAll('::', ' › '));
+        if (name == null || !name.trim()) return;
+        await renameDeck(d.id, name);
+        toast('Umbenannt');
+      } else if (act === 'ungroup') {
+        const n = await moveDecks(ids.filter((id) => col.decks.get(id)?.name.includes('::')), '');
+        toast(`${plural(n, 'Stapel', 'Stapel')} auf die oberste Ebene verschoben`);
+      }
+      ui.selected.clear();
+      showDecks();
+    } catch (err) {
+      toast(err.message, 4500);
+    }
+  });
 }
 
 // ================================================================ Stapelübersicht
@@ -338,7 +419,7 @@ async function nextCard() {
   }
   const deckName = col.decks.get(card.did)?.name || '';
   const { q } = renderCard(card, note, nt, deckName);
-  const { wrap } = await mount(host, q, { css: nt.css, ord: card.ord, dark: dark(), mediaUrl });
+  const { wrap } = await mount(host, q, cardOpts(nt, card));
   if (ui.study?.token !== token) return;
   view.querySelector('.card-scroll').scrollTop = 0;
   bar.innerHTML = '<button class="show-answer" data-act="show">Antwort zeigen</button>';
@@ -358,7 +439,7 @@ async function reveal() {
   const typed = host.shadowRoot?.querySelector('#typeans')?.value ?? '';
   const deckName = col.decks.get(st.card.did)?.name || '';
   const { a } = renderCard(st.card, st.note, st.nt, deckName, typed);
-  const { wrap } = await mount(host, a, { css: st.nt.css, ord: st.card.ord, dark: dark(), mediaUrl, isAnswer: true });
+  const { wrap } = await mount(host, a, cardOpts(st.nt, st.card, { isAnswer: true }));
   if (ui.study !== st) return;
   const answerAnchor = wrap.querySelector('#answer');
   const scroller = view.querySelector('.card-scroll');
@@ -406,7 +487,7 @@ async function undo() {
   ui.study = { card, note, nt, token, revealed: false, preview: null, shownAt: Date.now(), busy: false };
   updateCounts(card);
   const { q } = renderCard(card, note, nt, col.decks.get(card.did)?.name || '');
-  await mount($('#cardhost'), q, { css: nt.css, ord: card.ord, dark: dark(), mediaUrl });
+  await mount($('#cardhost'), q, cardOpts(nt, card));
   ui.study.previewPromise = preview(card, presetFor(card.did), drFor(card.did));
   view.querySelector('.answer-bar').innerHTML = '<button class="show-answer" data-act="show">Antwort zeigen</button>';
 }
@@ -436,11 +517,16 @@ function sheet(title, items) {
 async function moreMenu() {
   const st = ui.study;
   if (!st) return;
+  const z = col.settings.cardZoom || 100;
   const act = await sheet('', [
+    { label: `Karte größer (${Math.min(ZOOM_MAX, z + 10)} %)`, value: 'zoomIn' },
+    { label: `Karte kleiner (${Math.max(ZOOM_MIN, z - 10)} %)`, value: 'zoomOut' },
     { label: 'Karteninfo', value: 'info' },
     { label: 'Karte bis morgen zurückstellen', value: 'bury' },
     { label: 'Karte sperren', value: 'suspend', danger: true },
   ]);
+  if (act === 'zoomIn') return changeZoom(+10);
+  if (act === 'zoomOut') return changeZoom(-10);
   if (act === 'bury') { await ui.session.bury(st.card); toast('Zurückgestellt'); nextCard(); }
   if (act === 'suspend') { await ui.session.suspend(st.card); toast('Karte gesperrt'); nextCard(); }
   if (act === 'info') cardInfo(st.card);
@@ -652,10 +738,19 @@ async function showSettings(presetId = null) {
   const s = col.settings;
   const presets = [...col.presets.values()].sort((a, b) => a.id - b.id);
   const p = col.presets.get(presetId) || presetFor([...col.decks.keys()].find((id) => id !== 1) ?? 1) || presets[0];
-  const decks = [...col.decks.values()].filter((d) => d.id !== 1 || subtreeIds(1).length > 1 || [...col.cards.values()].some((c) => c.did === 1))
+  const decks = [...col.decks.values()].filter((d) => !d.virtual && (d.id !== 1 || subtreeIds(1).length > 1 || [...col.cards.values()].some((c) => c.did === 1)))
     .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const zoom = s.cardZoom || 100;
   view.innerHTML = `
     <section class="settings">
+      <div class="group">
+        <div class="group-title">Darstellung</div>
+        <label class="field col"><span>Kartengröße <b id="zoomVal">${zoom} %</b></span>
+          <input id="cardZoom" type="range" min="${ZOOM_MIN}" max="${ZOOM_MAX}" step="10" value="${zoom}"></label>
+        <div class="zoom-preview"><div id="zoomSample" style="zoom:${zoom / 100}">Beispielkarte<br><small>So groß erscheinen Text und Bilder beim Lernen.</small></div></div>
+        <p class="muted">Gilt für alle Karten. Beim Lernen geht es auch schnell über ⋯ → „Karte größer/kleiner“.</p>
+      </div>
+
       <form id="presetForm" class="group">
         <div class="group-title">Voreinstellung</div>
         <label class="field"><span>Voreinstellung</span>
@@ -695,6 +790,13 @@ async function showSettings(presetId = null) {
         <p class="muted">Tastatur: Leertaste/Enter = aufdecken bzw. „Gut“, 1–4 = bewerten, Z = rückgängig, R = Audio.</p>
       </div>
     </section>`;
+
+  const zoomInput = $('#cardZoom');
+  zoomInput.oninput = () => {
+    $('#zoomVal').textContent = zoomInput.value + ' %';
+    $('#zoomSample').style.zoom = String(zoomInput.value / 100);
+  };
+  zoomInput.onchange = () => saveSettings({ cardZoom: +zoomInput.value });
 
   const form = $('#presetForm');
   const info = () => {
@@ -770,7 +872,22 @@ async function start() {
   });
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || local)) {
-    navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service Worker:', e));
+    // Neue Version installiert -> neu laden (beim Lernen erst nach dem Verlassen der Sitzung)
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      if (ui.session) ui.pendingReload = true;
+      else location.reload();
+    });
+    try {
+      const reg = await navigator.serviceWorker.register('sw.js');
+      // Home-Bildschirm-Apps werden oft nur fortgesetzt, nicht neu geladen: dabei nach Updates schauen
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    } catch (e) {
+      console.warn('Service Worker:', e);
+    }
   }
 }
 

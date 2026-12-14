@@ -162,3 +162,18 @@ body.studying #view { padding: 0; overflow: hidden; }
 .field input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
 .settings form button { margin-top: 10px; width: 100%; }
 .danger-zone .group-title { color: var(--danger); }
+
+/* ---------- Stapel bearbeiten & Kartengröße ---------- */
+.text-btn { border: 0; background: none; color: var(--accent); font-size: 16px; padding: 8px 6px; cursor: pointer; white-space: nowrap; }
+#actions { display: flex; gap: 2px; }
+.deck-list.editing .deck-row { grid-template-columns: auto auto 1fr; }
+.deck-list.editing .cnt, .deck-list.editing .deck-head { display: none; }
+.deck-row .sel { width: 24px; height: 24px; margin: 0 4px 0 8px; border-radius: 50%; border: 2px solid var(--muted); display: grid; place-items: center; color: transparent; }
+.deck-row .sel svg { width: 16px; height: 16px; stroke-width: 3; }
+.deck-row.selected { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.deck-row.selected .sel { background: var(--accent); border-color: var(--accent); color: #fff; }
+.edit-bar { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 12px 0 4px; background: var(--bg); }
+.edit-bar button { flex: 1; border: 0; border-radius: 12px; min-height: 46px; background: var(--surface); color: var(--accent); font-weight: 600; font-size: 15px; cursor: pointer; padding: 6px 4px; white-space: nowrap; }
+.edit-bar button:disabled { color: var(--muted); }
+.field input[type=range] { width: 100%; max-width: none; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.zoom-preview { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 6px 0; text-align: center; font: 20px/1.5 arial, sans-serif; background: #fff; color: #000; overflow: hidden; }

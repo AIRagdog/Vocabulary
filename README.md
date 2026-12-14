@@ -46,6 +46,8 @@ Die Bedienung ist wie in Anki: **Antwort zeigen**, dann **Nochmal / Schwer / Gut
   - Furigana
   - Nachtmodus
 - Tageslimits, Lernschritte, „Neuer Tag beginnt um“ und Vorauslernen verhalten sich wie in Anki.
+- **Kartengröße:** unter **Einstellungen → Darstellung** per Regler (60–300 %). Beim Lernen geht es auch schnell über **⋯ → Karte größer/kleiner**.
+- **Stapel gruppieren:** **Stapel → Bearbeiten**, die gewünschten Stapel antippen, dann **In Gruppe** und einen Namen eingeben, z. B. „Englisch“. Gruppen klappst du mit dem Pfeil oder mit **Alle zu / Alle auf** ein und aus. Eine Gruppe lässt sich als Ganzes lernen. Die Gruppierung bleibt auch bei einem erneuten Import erhalten.
 
 ## 5. Sichern und zurück zu Anki
 

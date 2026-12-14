@@ -172,6 +172,12 @@ async function readCollection(db, zip, progress) {
   const deckMap = new Map((await DB.getAll('decks')).map((d) => [d.id, d]));
   for (const d of realDecks) {
     if (!presetMap.has(d.presetId)) d.presetId = 1;
+    // in der App umbenannte/gruppierte Stapel behalten ihren Namen bei einem erneuten Import
+    const prev = deckMap.get(d.id);
+    if (prev?.renamed) {
+      d.name = prev.name;
+      d.renamed = true;
+    }
     deckMap.set(d.id, d);
   }
   const presetForDeck = (did) => presetMap.get(deckMap.get(did)?.presetId) || presetMap.get(1);
