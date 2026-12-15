@@ -48,6 +48,7 @@ Die Bedienung ist wie in Anki: **Antwort zeigen**, dann **Nochmal / Schwer / Gut
 - Tageslimits, Lernschritte, „Neuer Tag beginnt um“ und Vorauslernen verhalten sich wie in Anki.
 - **Kartengröße:** unter **Einstellungen → Darstellung** per Regler (60–300 %). Beim Lernen geht es auch schnell über **⋯ → Karte größer/kleiner**.
 - **Stapel gruppieren:** **Stapel → Bearbeiten**, die gewünschten Stapel antippen, dann **In Gruppe** und einen Namen eingeben, z. B. „Englisch“. Gruppen klappst du mit dem Pfeil oder mit **Alle zu / Alle auf** ein und aus. Eine Gruppe lässt sich als Ganzes lernen. Die Gruppierung bleibt auch bei einem erneuten Import erhalten.
+- **Für Claude merken:** Unter der Antwort sitzt ein zusätzlicher Knopf, der die Karte für eine Erklärung durch Claude vormerkt (siehe Abschnitt 6).
 
 ## 5. Abgleich mit Anki am Laptop
 
@@ -75,6 +76,19 @@ Die Reihenfolge ist egal, und doppeltes Einspielen schadet nicht. Wurde eine Kar
 **Sicherung:** **Daten → Sicherung erstellen** speichert alles in eine `.zip`-Datei. Mit **Wiederherstellen** holst du alles zurück.
 
 > **Wichtig:** Die Daten hängen an der installierten App. Wenn du das Home-Bildschirm-Symbol löschst, ist alles weg. Erstelle deshalb regelmäßig eine Sicherung.
+
+## 6. Unklare Karten an Claude geben
+
+Wenn eine Karte Begriffe oder Zusammenhänge offen lässt:
+
+1. Beim Lernen nach dem Aufdecken **Für Claude merken** tippen (am Laptop: Taste **M**). Ein zweites Tippen öffnet ein Feld, in das du deine konkrete Frage schreiben kannst.
+2. Die Karte erscheint im Ordner **Für Claude** oben in der Stapelliste. Sie bleibt trotzdem in ihrem Stapel und wird normal weitergelernt.
+3. Im Ordner die Auswahl treffen: **Offen** (noch nicht an Claude gegeben) oder **Alle**, bei Bedarf nur ein Stapel.
+4. **Kopieren** und in der Claude-App in einen neuen Chat einfügen. Oder **Teilen …** und im Teilen-Menü Claude wählen, dann kommt alles als Textdatei.
+
+Der Text enthält eine Anweisung an Claude und alle gewählten Karten, nach Stapel gruppiert und durchnummeriert: `F:` Vorderseite, `A:` Rückseite, `Lückentext:` mit der Lücke **fett**, `Unklar:` deine Frage. Gespeichert wird nur eine knappe Textfassung ohne HTML. Bilder werden nicht mitgeschickt, sondern als `[Bild]` vermerkt.
+
+Die Anweisung an Claude lässt sich im Ordner unter **Anweisung an Claude bearbeiten** anpassen. Weitergegebene Karten werden markiert. Mit **Gegebene entfernen** räumst du den Ordner auf. Die gemerkten Karten sind in der Sicherung enthalten.
 
 ## Unterschiede zu Anki
 

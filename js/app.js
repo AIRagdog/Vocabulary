@@ -8,9 +8,12 @@ import { importPackage } from './importer.js';
 import { renderCard, mount, setZoom } from './render.js';
 import { preview, retrievability, Rating, State, modelVersion } from './scheduler.js';
 import { makeBackup, restoreBackup, exportForAnki, pendingForAnki, saveFile } from './backup.js';
+import {
+  DEFAULT_PROMPT, getMarked, countMarked, listMarked, mark, saveMarked, unmark, removeMarked, markSent, buildExport,
+} from './claude.js';
 import { fmtInterval, fmtTime, fmtDate, escapeHtml as h, plural, fmtBytes, parseSteps, stepsToText, MIN, DAY } from './util.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view');
@@ -34,9 +37,13 @@ const ICONS = {
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   replay: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   chevron: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+  ask: '<svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1-4.3A8.5 8.5 0 1 1 20.5 12z"/><path d="M9.6 9.6a2.4 2.4 0 1 1 3.3 2.2c-.5.2-.9.7-.9 1.2v.4"/><path d="M12 16.4h.01"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
 };
 
 // ================================================================ Allgemeines
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+
 function toast(msg, ms = 2600) {
   const t = $('#toast');
   t.textContent = msg;
@@ -194,10 +201,12 @@ async function showDecks() {
   roots.forEach((d) => walk(d, 0));
   const nSel = ui.selected.size;
   const anyNested = [...ui.selected].some((id) => col.decks.get(id)?.name.includes('::'));
+  const nMarked = editing ? 0 : await countMarked();
   view.innerHTML = `
     ${editing
       ? '<div class="today">Stapel antippen, um sie auszuwählen. Dann unten <b>In Gruppe</b> tippen, um sie unter einem gemeinsamen Namen zusammenzufassen.</div>'
       : `<div class="today">Heute gelernt: <b>${plural(col.today.count, 'Karte', 'Karten')}</b> in ${minutes} Min</div>`}
+    ${nMarked ? `<button class="folder-row" id="openMarked">${ICONS.ask}<span class="folder-name">Für Claude</span><span class="badge">${nMarked}</span>${ICONS.chevron}</button>` : ''}
     <div class="deck-list ${editing ? 'editing' : ''}">
       <div class="deck-head"><span></span><span>Neu</span><span>Lernen</span><span>Fällig</span></div>
       ${rows.join('')}
@@ -209,6 +218,7 @@ async function showDecks() {
       <button data-edit="ungroup" ${anyNested ? '' : 'disabled'}>Herauslösen</button>
     </div>` : ''}`;
 
+  $('#openMarked')?.addEventListener('click', () => showMarked());
   $('#editDecks').onclick = () => {
     ui.editDecks = !ui.editDecks;
     ui.selected.clear();
@@ -365,14 +375,16 @@ async function showStudy(deckId) {
     if (b.dataset.grade) rate(+b.dataset.grade);
     else if (b.dataset.act === 'show') reveal();
     else if (b.dataset.act === 'continue') nextCard();
+    else if (b.dataset.act === 'mark') toggleMark();
   };
   document.onkeydown = (e) => {
-    if (!ui.study) return;
+    if (!ui.study || document.querySelector('.sheet-backdrop')) return;
     const typing = e.composedPath().some((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
     if (e.key === 'Enter' || (e.key === ' ' && !typing)) {
       e.preventDefault();
       ui.study.revealed ? rate(Rating.Good) : reveal();
     } else if (!typing && ui.study.revealed && ['1', '2', '3', '4'].includes(e.key)) rate(+e.key);
+    else if (!typing && ui.study.revealed && e.key === 'm') { e.preventDefault(); toggleMark(); }
     else if (!typing && (e.key === 'z' || e.key === 'u')) undo();
     else if (!typing && e.key === 'r') replay();
     else if (e.key === 'Escape') showOverview(deckId);
@@ -419,8 +431,9 @@ async function nextCard() {
   }
   const deckName = col.decks.get(card.did)?.name || '';
   const { q } = renderCard(card, note, nt, deckName);
-  const { wrap } = await mount(host, q, cardOpts(nt, card));
+  const [{ wrap }, marked] = await Promise.all([mount(host, q, cardOpts(nt, card)), getMarked(card.id)]);
   if (ui.study?.token !== token) return;
+  ui.study.marked = marked || null;
   view.querySelector('.card-scroll').scrollTop = 0;
   bar.innerHTML = '<button class="show-answer" data-act="show">Antwort zeigen</button>';
   ui.study.previewPromise = preview(card, presetFor(card.did), drFor(card.did));
@@ -450,11 +463,81 @@ async function reveal() {
   st.preview = await st.previewPromise;
   if (ui.study !== st) return;
   const labels = { 1: 'Nochmal', 2: 'Schwer', 3: 'Gut', 4: 'Einfach' };
-  view.querySelector('.answer-bar').innerHTML = `<div class="grades">${st.preview.map((p) => `
+  view.querySelector('.answer-bar').innerHTML = `<div class="mark-row">${markButton(st)}</div>
+    <div class="grades">${st.preview.map((p) => `
     <button class="grade g${p.grade}" data-grade="${p.grade}">
       ${col.settings.showIntervals ? `<span class="ivl">${fmtInterval(p.ms)}</span>` : ''}
       <span class="lbl">${labels[p.grade]}</span>
     </button>`).join('')}</div>`;
+}
+
+// ---------------------------------------------------------------- Für Claude merken
+function markButton(st) {
+  const m = st.marked;
+  if (!m) return `<button class="mark-btn" data-act="mark">${ICONS.ask}<span>Für Claude merken</span></button>`;
+  return `<button class="mark-btn on" data-act="mark">${ICONS.check}<span>Für Claude gemerkt · ${m.memo ? 'Frage bearbeiten' : 'Frage notieren'}</span></button>`;
+}
+
+function refreshMarkButton() {
+  const row = view.querySelector('.answer-bar .mark-row');
+  if (row && ui.study) row.innerHTML = markButton(ui.study);
+}
+
+/** Erstes Antippen merkt die Karte sofort; danach öffnet es das Notizfeld (Frage notieren / entfernen). */
+async function toggleMark() {
+  const st = ui.study;
+  if (!st?.revealed || st.marking || st.busy) return;
+  if (st.marked) {
+    const r = await memoSheet(st.marked);
+    if (ui.study !== st || !r) return;
+    if (r.remove) {
+      await unmark(st.card.id);
+      st.marked = null;
+      toast('Nicht mehr für Claude gemerkt');
+    } else {
+      st.marked = await saveMarked({ ...st.marked, memo: r.memo });
+      toast(r.memo ? 'Frage gespeichert' : 'Notiz entfernt');
+    }
+    refreshMarkButton();
+    return;
+  }
+  st.marking = true;
+  try {
+    st.marked = await mark(st.card, st.note, st.nt, col.decks.get(st.card.did)?.name || '');
+    toast('Für Claude gemerkt', 1800);
+  } catch (e) {
+    console.error(e);
+    toast('Merken fehlgeschlagen: ' + e.message, 4500);
+  } finally {
+    st.marking = false;
+  }
+  refreshMarkButton();
+}
+
+/** Blatt mit Textfeld: Was ist an der Karte unklar? -> {memo} | {remove:true} | null */
+function memoSheet(entry, { allowRemove = true } = {}) {
+  return new Promise((resolve) => {
+    const d = document.createElement('div');
+    d.className = 'sheet-backdrop';
+    d.innerHTML = `<div class="sheet memo">
+      <div class="sheet-title">Was ist an dieser Karte unklar?</div>
+      <div class="memo-card">${h(clip(entry.kind === 'cloze' ? entry.a : entry.q, 220))}</div>
+      <textarea rows="3" placeholder="z. B. Was bedeutet …? Warum …? (optional)">${h(entry.memo || '')}</textarea>
+      <button class="save">Speichern</button>
+      ${allowRemove ? '<button class="danger remove">Nicht mehr für Claude merken</button>' : ''}
+      <button class="cancel">Abbrechen</button></div>`;
+    const ta = d.querySelector('textarea');
+    d.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b && e.target !== d) return;
+      d.remove();
+      if (!b || b.classList.contains('cancel')) resolve(null);
+      else if (b.classList.contains('remove')) resolve({ remove: true });
+      else resolve({ memo: ta.value.trim() });
+    };
+    document.body.append(d);
+    ta.focus();
+  });
 }
 
 async function rate(grade) {
@@ -487,7 +570,9 @@ async function undo() {
   ui.study = { card, note, nt, token, revealed: false, preview: null, shownAt: Date.now(), busy: false };
   updateCounts(card);
   const { q } = renderCard(card, note, nt, col.decks.get(card.did)?.name || '');
-  await mount($('#cardhost'), q, cardOpts(nt, card));
+  const [, marked] = await Promise.all([mount($('#cardhost'), q, cardOpts(nt, card)), getMarked(card.id)]);
+  if (ui.study?.token !== token) return;
+  ui.study.marked = marked || null;
   ui.study.previewPromise = preview(card, presetFor(card.did), drFor(card.did));
   view.querySelector('.answer-bar').innerHTML = '<button class="show-answer" data-act="show">Antwort zeigen</button>';
 }
@@ -589,6 +674,154 @@ function showFinished() {
       }
     }, 15_000);
   }
+}
+
+// ================================================================ Ordner „Für Claude“
+const md = (s) => h(s).replace(/\*\*(.+?)\*\*/gs, '<b>$1</b>');
+const stamp = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+
+/** In die Zwischenablage – muss direkt im Klick-Ereignis starten (Safari), daher kein await davor. */
+function copyText(text) {
+  if (navigator.clipboard?.writeText) return navigator.clipboard.writeText(text).then(() => true, () => legacyCopy(text));
+  return Promise.resolve(legacyCopy(text));
+}
+function legacyCopy(text) {
+  const ta = Object.assign(document.createElement('textarea'), { value: text, readOnly: true });
+  ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* ignorieren */ }
+  ta.remove();
+  return ok;
+}
+
+async function showMarked() {
+  leaveStudy();
+  setTab('decks');
+  setHeader('Für Claude', { back: showDecks });
+  const all = await listMarked();
+  if (!all.length) {
+    view.innerHTML = `
+      <div class="empty">
+        <div class="empty-icon">💬</div>
+        <h2>Keine Karten gemerkt</h2>
+        <p>Beim Lernen nach dem Aufdecken <b>Für Claude merken</b> tippen. Die Karte landet hier und lässt sich mit anderen zusammen an Claude geben.</p>
+      </div>`;
+    return;
+  }
+  const st = (ui.marked ||= { scope: 'new', deck: '' });
+  const decks = [...new Set(all.map((e) => e.deck || ''))].sort((a, b) => a.localeCompare(b, 'de'));
+  if (st.deck && !decks.includes(st.deck)) st.deck = '';
+  const here = all.filter((e) => !st.deck || e.deck === st.deck);
+  const fresh = here.filter((e) => !e.sentAt);
+  // „Offen“ ist der Normalfall; ist hier nichts offen, vorübergehend „Alle“ zeigen
+  const scope = st.scope === 'all' || !fresh.length ? 'all' : 'new';
+  const sel = (scope === 'all' ? here : fresh).slice().reverse();
+  const prompt = col.settings.claudePrompt || DEFAULT_PROMPT;
+  const text = sel.length ? buildExport(sel, prompt) : '';
+  const sent = here.filter((e) => e.sentAt);
+
+  view.innerHTML = `
+    <section class="marked">
+      <p class="lead">Karten, bei denen etwas offen geblieben ist. Gib sie gesammelt an Claude: als Text zum Einfügen oder als Datei über das Teilen-Menü.</p>
+      <div class="group">
+        <div class="seg">
+          <button data-scope="new" class="${scope === 'new' ? 'on' : ''}" ${fresh.length ? '' : 'disabled'}>Offen (${fresh.length})</button>
+          <button data-scope="all" class="${scope === 'all' ? 'on' : ''}">Alle (${here.length})</button>
+        </div>
+        ${decks.length > 1 ? `<label class="field"><span>Stapel</span>
+          <select id="markedDeck"><option value="">Alle Stapel</option>${decks.map((d) => `<option value="${h(d)}" ${d === st.deck ? 'selected' : ''}>${h(d.replaceAll('::', ' › ') || 'Ohne Stapel')}</option>`).join('')}</select></label>` : ''}
+        <div class="row">
+          <button class="primary" id="copyMarked" ${sel.length ? '' : 'disabled'}>Kopieren</button>
+          <button id="shareMarked" ${sel.length ? '' : 'disabled'}>Teilen …</button>
+        </div>
+        <p class="muted">${plural(sel.length, 'Karte', 'Karten')} · ${text.length.toLocaleString('de-DE')} Zeichen. Danach in der Claude-App einen neuen Chat öffnen und einfügen – oder bei „Teilen“ direkt Claude wählen.</p>
+        <details class="howto">
+          <summary>Anweisung an Claude bearbeiten</summary>
+          <textarea id="claudePrompt" rows="10">${h(prompt)}</textarea>
+          <div class="row">
+            <button id="savePrompt">Speichern</button>
+            <button id="resetPrompt" ${col.settings.claudePrompt ? '' : 'disabled'}>Standard</button>
+          </div>
+        </details>
+      </div>
+      <div class="group-title list-title">${scope === 'new' ? 'Noch nicht an Claude gegeben' : 'Alle gemerkten Karten'}${st.deck ? ' · ' + h(st.deck.split('::').pop()) : ''}</div>
+      <div class="marked-list">${sel.map((e) => `
+        <button class="marked-item" data-cid="${e.cid}">
+          <span class="mi-meta">${h((e.deck || '').replaceAll('::', ' › '))}${e.sentAt ? ` <span class="tag">gegeben ${fmtDate(e.sentAt)}</span>` : ''}${e.images ? ' <span class="tag">Bild</span>' : ''}</span>
+          <span class="mi-q">${md(e.kind === 'cloze' ? e.a : e.q) || '–'}</span>
+          ${e.kind === 'cloze' ? '' : `<span class="mi-a">${md(e.a) || '–'}</span>`}
+          ${e.memo ? `<span class="mi-memo">Unklar: ${h(e.memo)}</span>` : ''}
+        </button>`).join('')}
+      </div>
+      <div class="row bottom-actions">
+        ${sent.length ? `<button id="clearSent">Gegebene entfernen (${sent.length})</button>` : ''}
+        <button class="danger-text" id="clearAll">${st.deck ? `Alle aus diesem Stapel entfernen (${here.length})` : 'Alle entfernen'}</button>
+      </div>
+    </section>`;
+
+  view.querySelector('.seg').onclick = (e) => {
+    const b = e.target.closest('[data-scope]');
+    if (!b || b.disabled) return;
+    st.scope = b.dataset.scope;
+    showMarked();
+  };
+  $('#markedDeck')?.addEventListener('change', (e) => { st.deck = e.target.value; showMarked(); });
+
+  const given = async (msg) => {
+    await markSent(sel);
+    toast(msg, 4500);
+    showMarked();
+  };
+  $('#copyMarked').onclick = async () => {
+    if (!(await copyText(text))) return toast('Kopieren hat nicht geklappt – „Teilen“ versuchen.', 4500);
+    given(`${plural(sel.length, 'Karte', 'Karten')} kopiert – jetzt in Claude einfügen`);
+  };
+  $('#shareMarked').onclick = async () => {
+    const ok = await saveFile(new Blob([text], { type: 'text/plain' }), `karteikasten-fuer-claude-${stamp()}.txt`);
+    if (ok) given(`${plural(sel.length, 'Karte', 'Karten')} weitergegeben`);
+  };
+  $('#savePrompt').onclick = async () => {
+    const v = $('#claudePrompt').value.trim();
+    await saveSettings({ claudePrompt: v && v !== DEFAULT_PROMPT.trim() ? v : '' });
+    toast('Anweisung gespeichert');
+    showMarked();
+  };
+  $('#resetPrompt').onclick = async () => {
+    await saveSettings({ claudePrompt: '' });
+    toast('Standard-Anweisung wiederhergestellt');
+    showMarked();
+  };
+  view.querySelector('.marked-list').onclick = async (e) => {
+    const b = e.target.closest('[data-cid]');
+    if (!b) return;
+    const entry = all.find((x) => x.cid === +b.dataset.cid);
+    const r = entry && (await memoSheet(entry, { allowRemove: true }));
+    if (!r) return;
+    if (r.remove) {
+      await unmark(entry.cid);
+      toast('Entfernt');
+    } else {
+      await saveMarked({ ...entry, memo: r.memo });
+      toast('Gespeichert');
+    }
+    showMarked();
+  };
+  $('#clearSent')?.addEventListener('click', async () => {
+    if (!confirm(`${plural(sent.length, 'Karte', 'Karten')}, die schon an Claude gegeben wurden, aus diesem Ordner entfernen? Die Karten selbst bleiben in ihren Stapeln.`)) return;
+    await removeMarked(sent.map((e) => e.cid));
+    toast('Entfernt');
+    showMarked();
+  });
+  $('#clearAll').onclick = async () => {
+    if (!confirm(`${plural(here.length, 'gemerkte Karte', 'gemerkte Karten')} aus diesem Ordner entfernen? Die Karten selbst bleiben in ihren Stapeln.`)) return;
+    await removeMarked(here.map((e) => e.cid));
+    toast('Entfernt');
+    if (here.length === all.length) showDecks();
+    else showMarked();
+  };
 }
 
 // ================================================================ Daten

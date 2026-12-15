@@ -4,7 +4,7 @@ import { State } from './scheduler.js';
 import { mimeFor } from './importer.js';
 import { col, presetFor } from './collection.js';
 
-const DATA_STORES = ['meta', 'decks', 'presets', 'notetypes', 'notes', 'cards', 'revlog'];
+const DATA_STORES = ['meta', 'decks', 'presets', 'notetypes', 'notes', 'cards', 'revlog', 'marked'];
 
 export async function makeBackup({ withMedia = true } = {}, progress = () => {}) {
   const zip = new globalThis.JSZip();

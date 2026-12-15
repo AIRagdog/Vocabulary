@@ -1,7 +1,9 @@
 // Kleine IndexedDB-Hülle. Alle Daten bleiben lokal auf dem Gerät.
 const DB_NAME = 'karteikasten';
-const DB_VERSION = 2; // 2: Index „src“ im Verlauf (Wiederholungen vom Handy schnell finden)
-export const STORES = ['meta', 'decks', 'presets', 'notetypes', 'notes', 'cards', 'revlog', 'media'];
+// 2: Index „src“ im Verlauf (Wiederholungen vom Handy schnell finden)
+// 3: „marked“ – für Claude gemerkte Karten (Textfassung, unabhängig vom Anki-Import)
+const DB_VERSION = 3;
+export const STORES = ['meta', 'decks', 'presets', 'notetypes', 'notes', 'cards', 'revlog', 'media', 'marked'];
 
 let dbPromise = null;
 
@@ -24,11 +26,17 @@ export function openDB() {
       mk('cards', 'id', [['nid', 'nid']]);
       mk('revlog', 'id', [['cid', 'cid'], ['src', 'src']]);
       mk('media', 'name');
+      mk('marked', 'cid');
       // bestehende Datenbank aus Version 1 nachrüsten
       const rev = req.transaction.objectStore('revlog');
       if (!rev.indexNames.contains('src')) rev.createIndex('src', 'src');
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Eine neuere App-Version (anderer Tab) will die Datenbank erweitern: freigeben und neu laden
+      db.onversionchange = () => { db.close(); location.reload(); };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error('Datenbank ist blockiert – bitte andere Tabs der App schließen.'));
   });

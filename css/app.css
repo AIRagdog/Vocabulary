@@ -9,6 +9,7 @@
   --lrn: #e5484d;
   --rev: #2f9e44;
   --danger: #e5484d;
+  --claude: #c2583a;
   --radius: 14px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -25,6 +26,7 @@
     --new: #4ea1ff;
     --lrn: #ff6b6b;
     --rev: #4cc76b;
+    --claude: #e8896b;
   }
 }
 
@@ -86,6 +88,7 @@ dl.stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   background: rgba(30, 30, 32, .92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; max-width: 90vw;
   pointer-events: none; transition: .25s; z-index: 50; text-align: center; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+body.studying #toast { bottom: calc(var(--safe-bottom) + 160px); }
 
 /* ---------- Stapelliste ---------- */
 .today { color: var(--muted); font-size: 15px; margin: 2px 2px 10px; }
@@ -182,3 +185,45 @@ details.howto summary { color: var(--accent); cursor: pointer; font-weight: 600;
 details.howto ol { padding-left: 20px; margin: 8px 0; }
 details.howto li { margin: 6px 0; }
 details.howto a { color: var(--accent); word-break: break-all; }
+
+/* ---------- Für Claude ---------- */
+.answer-bar { flex-wrap: wrap; }
+.mark-row { flex: 0 0 100%; display: flex; justify-content: center; }
+.mark-btn { border: 0; border-radius: 999px; padding: 5px 14px 5px 10px; min-height: 34px; display: inline-flex; align-items: center; gap: 6px;
+  background: color-mix(in srgb, var(--claude) 14%, transparent); color: var(--claude); font-size: 15px; font-weight: 600; cursor: pointer; }
+.mark-btn svg { width: 19px; height: 19px; flex: none; }
+.mark-btn.on { background: var(--claude); color: #fff; }
+.mark-btn:active { filter: brightness(.9); }
+.folder-row { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: var(--surface); border-radius: var(--radius);
+  padding: 12px 12px 12px 14px; margin: 0 0 12px; color: var(--text); font-size: 17px; cursor: pointer; text-align: left; }
+.folder-row:active { background: var(--line); }
+.folder-row > svg:first-child { color: var(--claude); }
+.folder-row .folder-name { flex: 1; }
+.folder-row .badge { background: var(--claude); color: #fff; border-radius: 999px; padding: 1px 9px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.folder-row > svg:last-child { width: 18px; height: 18px; color: var(--muted); }
+.marked .lead { color: var(--muted); font-size: 15px; margin: 4px 2px 0; }
+.seg { display: flex; background: var(--line); border-radius: 10px; padding: 2px; margin-bottom: 6px; }
+.group .seg button { flex: 1; min-height: 34px; padding: 6px 8px; border-radius: 8px; background: none; color: var(--text); font-weight: 500; font-size: 14px; }
+.group .seg button.on { background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .15); font-weight: 600; }
+.marked .group .row { margin-top: 8px; }
+.marked details.howto textarea { width: 100%; margin: 8px 0; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+  font-size: 16px; line-height: 1.4; resize: vertical; }
+.list-title { margin: 18px 4px 8px; }
+.marked-list { background: var(--surface); border-radius: var(--radius); overflow: hidden; }
+.marked-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); background: none;
+  padding: 10px 14px; cursor: pointer; color: var(--text); font-size: 16px; line-height: 1.35; }
+.marked-item:first-child { border-top: 0; }
+.marked-item:active { background: var(--line); }
+.mi-meta { font-size: 12px; color: var(--muted); }
+.mi-q, .mi-a, .mi-memo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }
+.mi-a { color: var(--muted); font-size: 15px; }
+.mi-memo { color: var(--claude); font-size: 14px; font-style: italic; -webkit-line-clamp: 2; }
+.tag { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 6px; background: var(--line); color: var(--muted); margin-left: 4px; }
+.bottom-actions { margin: 14px 0; flex-direction: column; gap: 8px; }
+.bottom-actions button { flex: 1; border: 0; border-radius: 12px; min-height: 44px; background: var(--surface); color: var(--accent); font-weight: 600; cursor: pointer; padding: 8px 10px; }
+.bottom-actions .danger-text { color: var(--danger); }
+.sheet.memo { padding: 0 14px; }
+.sheet.memo .memo-card { font-size: 14px; color: var(--muted); padding: 0 2px 10px; text-align: center; white-space: pre-line; max-height: 6.5em; overflow: hidden; }
+.sheet.memo textarea { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); padding: 10px; font-size: 16px; margin-bottom: 10px; resize: vertical; }
+.sheet.memo > button { margin: 0 -14px; }
+.sheet > button.save { font-weight: 600; }
