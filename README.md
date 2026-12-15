@@ -110,3 +110,5 @@ Reines HTML, CSS und JavaScript ohne Build-Schritt. Mitgelieferte Bibliotheken (
 Die Daten liegen in der IndexedDB des Browsers. Der Service Worker (`sw.js`) hält die App offline bereit. Nach einer Änderung am Code die `VERSION` in `sw.js` erhöhen, dann holt sich die App das Update beim nächsten Start.
 
 Lokal testen: `python -m http.server 8765` in diesem Ordner, dann `http://localhost:8765` öffnen.
+
+Die App-Icons in `icons/` erzeugt `tools/make_icon.py` (numpy, scipy, Pillow): ein gemalter Hintergrund aus Pastellhimmel und rosa Acryltupfern, darauf das Karten-Symbol als weiße Kontur. `--seed N` malt eine andere Variante.

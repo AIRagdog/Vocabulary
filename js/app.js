@@ -13,7 +13,7 @@ import {
 } from './claude.js';
 import { fmtInterval, fmtTime, fmtDate, escapeHtml as h, plural, fmtBytes, parseSteps, stepsToText, MIN, DAY } from './util.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.1';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const view = $('#view');
